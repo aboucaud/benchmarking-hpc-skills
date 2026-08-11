@@ -47,6 +47,15 @@ Target is a live demo on a locally built Slurm cluster.
 - Project leads: @aboucaud, @dkn16, @djbard
 - Communication: `#benchmarking-skills` on Discord
 
+## Portable SkillsBench tasks
+
+[`tasks/`](tasks/) contains the first native SkillsBench packages built from the
+SNAE reproduction fixture. They exercise resource estimation, a fitting local
+synchronous run, and rejection of unsupported local asynchronous execution.
+These tasks use a local Docker sandbox and do not require Slurm; see
+[`tasks/README.md`](tasks/README.md) for their pinned inputs, authorship gate,
+and paired with-skill/no-skill commands.
+
 ## Local Slurm cluster
 
 [`mock-cluster/`](mock-cluster/) contains a self-contained two-node Slurm

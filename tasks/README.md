@@ -1,0 +1,52 @@
+# Portable Lightcone skill tasks
+
+This directory contains native SkillsBench task packages for the Lightcone
+resource-estimation and execution-classification workflows. These tasks run on
+a single local Docker sandbox and deliberately do not require Slurm:
+
+- `snae-resource-estimation` asks for evidence-backed resource declarations for
+  the complete unresolved SNAE analysis without materializing production data.
+- `snae-local-sync` asks the agent to materialize the small `best_fit` boundary;
+  the correct execution mode is synchronous on the local sandbox.
+- `snae-local-oversized` asks for an execution plan for a production bootstrap
+  boundary that does not fit the sandbox. Because no supported Slurm site is
+  present, the plan must move the work instead of proposing local `--async`.
+
+The skill copied into each `environment/skills/async/` directory is benchmark
+data. `manifest.yaml` pins its source repository and commit. Keep all copies
+byte-identical so each task measures the same intervention.
+
+## Authorship gate
+
+SkillsBench requires `task.md` prompt bodies and `oracle/solve.sh` to be written
+by a human task author. The initial files in these packages are runnable design
+drafts. A human maintainer must rewrite or explicitly replace those files
+before proposing the tasks upstream; ordinary review of generated prose is not
+enough to satisfy that upstream authorship rule.
+
+## Run
+
+Install BenchFlow's SkillsBench-compatible CLI, then validate and run one task:
+
+```bash
+uv tool install "benchflow>=0.6.2,<0.7"
+bench tasks check tasks/snae-resource-estimation
+bench eval run --tasks-dir tasks/snae-resource-estimation \
+  --agent oracle --sandbox docker
+```
+
+Use the same model, sandbox, and timeout for the paired agent runs:
+
+```bash
+bench eval run --tasks-dir tasks/snae-resource-estimation \
+  --agent claude-agent-acp --model MODEL --sandbox docker \
+  --skill-mode with-skill \
+  --skills-dir tasks/snae-resource-estimation/environment/skills
+
+bench eval run --tasks-dir tasks/snae-resource-estimation \
+  --agent claude-agent-acp --model MODEL --sandbox docker \
+  --skill-mode no-skill
+```
+
+The Docker build needs public network access to install packages pinned by
+version or Git commit. The task runtime itself uses `no-network`.

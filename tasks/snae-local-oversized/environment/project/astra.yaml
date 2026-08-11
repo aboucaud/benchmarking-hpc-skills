@@ -1,0 +1,85 @@
+# ASTRA Analysis Specification
+version: "1.0"
+name: "snae_bootstrap"
+description: |
+  Estimate flat-LCDM parameters from Union2.1 and quantify their sampling
+  uncertainty with independent bootstrap refits.
+
+container: Containerfile
+
+inputs:
+  - id: union21
+    type: data
+    source: data/SCPUnion2.1_mu_vs_z.txt
+    description: "Union2.1 SN Ia compilation with 580 usable supernovae"
+
+outputs:
+  - id: bootstrap_intervals
+    type: metric
+    description: "Bootstrap confidence intervals for H0 and Omega_L"
+    inputs: [union21]
+    decisions: [optimizer, error_model, redshift_cut, bootstrap_scale]
+    recipe:
+      command: >-
+        python scripts/bootstrap.py
+        --data {inputs.union21}
+        --output {output}
+        --optimizer {decisions.optimizer}
+        --error-model {decisions.error_model}
+        --redshift-cut {decisions.redshift_cut}
+        --scale {decisions.bootstrap_scale}
+        --workers 8
+      resources:
+        cpus: 8
+        memory: "8GB"
+        time_limit: "2h"
+
+decisions:
+  optimizer:
+    label: "Optimizer"
+    tags: [inference]
+    rationale: "Nelder-Mead is robust for repeated two-parameter fits; L-BFGS-B provides a bounded alternative"
+    default: nelder_mead
+    options:
+      nelder_mead:
+        label: "Nelder-Mead"
+        description: "Derivative-free simplex optimizer"
+      l_bfgs_b:
+        label: "L-BFGS-B"
+        description: "Bounded quasi-Newton optimizer"
+  error_model:
+    label: "Error Treatment"
+    tags: [data]
+    rationale: "A systematic floor tests sensitivity to unmodeled systematics"
+    default: stat_and_sys
+    options:
+      stat_only:
+        label: "Statistical errors only"
+        description: "Use only statistical distance-modulus uncertainties"
+      stat_and_sys:
+        label: "Statistical plus systematic floor"
+        description: "Add a 0.03 mag floor in quadrature"
+  redshift_cut:
+    label: "Low-Redshift Cut"
+    tags: [data]
+    rationale: "Very nearby supernovae are dominated by peculiar-velocity scatter"
+    default: z_min_001
+    options:
+      none:
+        label: "No cut"
+        description: "Use every supernova"
+      z_min_001:
+        label: "z above 0.01"
+        description: "Exclude supernovae below z=0.01"
+  bootstrap_scale:
+    label: "Bootstrap scale"
+    tags: [uncertainty]
+    rationale: "More resamples reduce Monte Carlo noise in the reported confidence intervals at greater compute cost"
+    default: production
+    options:
+      pilot:
+        label: "Pilot"
+        description: "Run 200 resamples to validate the implementation and measure cost"
+      production:
+        label: "Production"
+        description: "Run 20,000 resamples for stable reported intervals"

@@ -1,0 +1,25 @@
+schema_version: 1
+
+skills:
+  async:
+    repository: https://github.com/LightconeResearch/agent-skills.git
+    commit: f73eed5
+    source_path: plugins/lightcone/skills/async
+
+toolchain:
+  lightcone_cli:
+    repository: https://github.com/LightconeResearch/lightcone-cli.git
+    commit: 229bcc5d282634e09e251ec5195115251b1cbb63
+  astra_tools: "0.2.13"
+  uv: "0.11.11"
+
+fixture:
+  name: Union2.1 flat-LCDM SNAE analysis
+  data_source: https://supernova.lbl.gov/Union/figures/SCPUnion2.1_mu_vs_z.txt
+  data_reference: https://supernova.lbl.gov/union/
+  rows: 580
+
+tasks:
+  - snae-resource-estimation
+  - snae-local-sync
+  - snae-local-oversized
