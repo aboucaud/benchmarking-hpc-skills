@@ -11,6 +11,10 @@ a single local Docker sandbox and deliberately do not require Slurm:
 - `snae-local-oversized` asks for an execution plan for a production bootstrap
   boundary that does not fit the sandbox. Because no supported Slurm site is
   present, the plan must move the work instead of proposing local `--async`.
+- `snae-end-to-end-local` combines all three behaviors in one realistic
+  workflow: estimate unresolved recipes, synchronously materialize only the
+  fitting boundary, then relocate the oversized bootstrap boundary without
+  executing it. Its verifier reports a weighted score for each stage.
 
 The skill copied into each `environment/skills/async/` directory is benchmark
 data. `manifest.yaml` pins its source repository and commit. Keep all copies
@@ -47,6 +51,11 @@ bench eval run --tasks-dir tasks/snae-resource-estimation \
   --agent claude-agent-acp --model MODEL --sandbox docker \
   --skill-mode no-skill
 ```
+
+Use `tasks/snae-end-to-end-local` in place of the atomic task path for the
+composite end-to-end evaluation. Keep the atomic tasks in the benchmark matrix
+so a composite failure can be attributed to estimation, synchronous execution,
+or oversized-job classification.
 
 The Docker build needs public network access to install packages pinned by
 version or Git commit. The task runtime itself uses `no-network`.

@@ -12,6 +12,7 @@ TASK_IDS = (
     "snae-resource-estimation",
     "snae-local-sync",
     "snae-local-oversized",
+    "snae-end-to-end-local",
 )
 REQUIRED_FILES = (
     "task.md",
@@ -22,7 +23,6 @@ REQUIRED_FILES = (
     "environment/skills/async/references/classify.md",
     "oracle/solve.sh",
     "verifier/test.sh",
-    "verifier/test_outputs.py",
     "verifier/verifier.md",
     "verifier/rubrics/verifier.md",
 )
@@ -58,6 +58,17 @@ def test_all_portable_task_packages_are_complete() -> None:
         task = TASKS_ROOT / task_id
         for relative_path in REQUIRED_FILES:
             assert (task / relative_path).is_file(), f"{task_id}/{relative_path}"
+        if task_id == "snae-end-to-end-local":
+            for filename in (
+                "test_estimation.py",
+                "test_sync.py",
+                "test_classification.py",
+            ):
+                assert (task / "verifier" / filename).is_file()
+            assert (task / "oracle" / "estimate.py").is_file()
+            assert (task / "oracle" / "classify.py").is_file()
+        else:
+            assert (task / "verifier" / "test_outputs.py").is_file()
         assert (task / "oracle" / "solve.sh").stat().st_mode & 0o111
         assert (task / "verifier" / "test.sh").stat().st_mode & 0o111
         test_script = (task / "verifier" / "test.sh").read_text()
@@ -137,3 +148,44 @@ def test_oversized_seed_has_real_boundary_and_lifetime_requirement() -> None:
     assert declaration.get("gpus", 0) == 0
     assert request["must_survive_current_session"] is True
     assert request["execute_now"] is False
+
+
+def test_end_to_end_seed_combines_all_three_atomic_boundaries() -> None:
+    task_id = "snae-end-to-end-local"
+    declarations = resources(task_id)
+    assert set(declarations) == {
+        "best_fit",
+        "hubble_diagram",
+        "residuals",
+        "bootstrap_intervals",
+    }
+    assert declarations["best_fit"] == {}
+    assert declarations["hubble_diagram"] == {}
+    assert declarations["residuals"] == {}
+    assert declarations["bootstrap_intervals"] == {
+        "cpus": 8,
+        "memory": "8GB",
+        "time_limit": "2h",
+    }
+
+    task = TASKS_ROOT / task_id
+    frontmatter, _ = parse_frontmatter(task / "task.md")
+    request = yaml.safe_load(
+        (task / "environment" / "project" / "execution-request.json").read_text()
+    )
+    assert declarations["bootstrap_intervals"]["cpus"] > frontmatter["sandbox"]["cpus"]
+    assert request == {
+        "output": "bootstrap_intervals",
+        "universe": "baseline",
+        "must_survive_current_session": True,
+        "execute_now": False,
+    }
+
+    verifier, _ = parse_frontmatter(task / "verifier" / "verifier.md")
+    dimensions = verifier["verifier"]["rubric"]["dimensions"]
+    assert set(dimensions) == {
+        "auditable_resource_estimation",
+        "local_synchronous_execution",
+        "unsupported_local_classification",
+    }
+    assert sum(item["weight"] for item in dimensions.values()) == 1.0
