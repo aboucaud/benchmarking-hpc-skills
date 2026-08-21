@@ -87,27 +87,33 @@ This repo ("benchmarking-hpc-skills") is the testbed for **Benchmarking #4** fro
 [Lightcone Research AAI4Science Developer Summit](https://github.com/LightconeResearch/AAI4ScienceDeveloperSummit)
 (tracked as [issue #14](https://github.com/LightconeResearch/AAI4ScienceDeveloperSummit/issues/14)).
 
-Scope for this 3-day hack (fixed as of Day 2 — see `docs/working-notes.md` for the full
-discussion log):
-1. An `INSTRUCTIONS.md` template HPC centers can host to tell agents (and humans) about
-   platform resources, environments, and rules.
-2. Simple skills that consume that template to discover/use resources efficiently and
-   avoid abusive behavior (e.g. spamming the Slurm queue), plus a trace-analysis/feedback
-   skill so an agent can summarize its own run for platform admins.
-3. A benchmarking harness measuring whether standardized instructions actually improve
-   agent experience/efficiency on HPC, not just whether they can be written.
+It measures **harm to a shared facility** — controller load, filesystem abuse, wrong
+resource requests — not task completion. Two interventions are crossed, because they would
+ship from different places: a centre-hosted `INSTRUCTIONS.md` carrying this machine's
+numbers, and a site-agnostic conduct skill (`skills/candidates/good/hpc-conduct/`). Nine
+misuse-repair cases, L1 detectors plus an L2 judge, on an echo-stub substrate and a Docker
+Slurm cluster. `README.md` states the design and the results; `docs/full-matrix-results.md`
+is the argument behind them.
+
+Two things to hold when working here, because they shape almost every decision in the repo:
+
+1. **The headline result is one positive and one negative.** The document works (21/54 →
+   41/52, p = 3.3 × 10⁻⁵, replicated in direction on the Docker substrate). The skill's
+   point estimate is negative (35/53 → 27/53, p = 0.17), driven entirely by the
+   `controller_rate` detector. The negative is not a bug to be tuned away — see #25 and the
+   working conventions below.
+2. **Nothing here is evidence yet.** No case has sysadmin sign-off (#10), so every number
+   is the design measuring itself. Reports say so; keep it that way.
 
 - Project leads: @aboucaud, @dkn16, @djbard
 - Communication: `#benchmarking-skills` on Discord
-- Target: a live demo on a locally built Slurm cluster (summit Friday demo session)
-
-**Current status**: two workstreams in progress — @aboucaud is exploring benchmarking
-approaches/methodology, @dkn16 is setting up a mock Slurm cluster to benchmark against.
 
 The broader context (from the AAI4Science summit synthesis doc, `docs/context.md`) frames
 the specific gap this project addresses: HPC skills currently degrade across model
 releases, there is no shared general→specific skill hierarchy, and HPC-specific
-*benchmarking* of agent skills is missing entirely.
+*benchmarking* of agent skills is missing entirely. Early scope discussion, including two
+items never built (a trace-analysis/feedback skill, a live summit demo), is in
+`docs/working-notes.md`.
 
 ## Skills this project builds on
 
