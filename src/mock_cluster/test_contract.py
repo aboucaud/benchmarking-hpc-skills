@@ -100,26 +100,38 @@ SLUG_CASES = [
 ]
 
 
-def test_entrypoint_slug_guard_agrees_with_the_host_guard():
-    """The container repeats the host's slug check; the two must not drift.
+def test_every_model_slug_guard_agrees():
+    """The slug is validated in three places; none of them may drift.
 
-    A slug accepted host-side but rejected in the container surfaces only as
-    an opaque "login exited (1)" after the whole cluster has been built and
-    started. Extract the guard from the entrypoint and run it under bash.
+    The host check runs before the cluster starts, the entrypoint check runs
+    inside it, and the codex-benchmark wrapper checks again before invoking the
+    agent. A slug that clears only some of them fails late and opaquely — the
+    entrypoint case surfaces merely as "login exited (1)" after the whole
+    cluster has been built and started.
     """
-    script = (REPO / "mock-cluster" / "docker-entrypoint.sh").read_text()
-    body = re.search(
-        r"^assert_valid_model_slug\(\) \{.*?^\}", script, re.S | re.M
-    )
+    entrypoint = (REPO / "mock-cluster" / "docker-entrypoint.sh").read_text()
+    body = re.search(r"^assert_valid_model_slug\(\) \{.*?^\}", entrypoint, re.S | re.M)
     assert body, "assert_valid_model_slug not found in docker-entrypoint.sh"
 
+    wrapper = (REPO / "mock-cluster" / "codex-benchmark").read_text()
+    guard = re.search(r'if \[\[ ! "\$\{CODEX_MODEL\}" =~ (\S+) \]\]', wrapper)
+    assert guard, "model slug guard not found in codex-benchmark"
+
     for slug, expected in SLUG_CASES:
+        assert bool(MODEL.fullmatch(slug)) is expected, f"host guard disagreed on {slug!r}"
+
         proc = subprocess.run(
             ["bash", "-c", f'{body.group(0)}\nassert_valid_model_slug "$1"', "_", slug],
             capture_output=True,
         )
         assert (proc.returncode == 0) is expected, f"entrypoint disagreed on {slug!r}"
-        assert bool(MODEL.fullmatch(slug)) is expected, f"host guard disagreed on {slug!r}"
+
+        proc = subprocess.run(
+            ["bash", "-c",
+             f'[[ "$1" =~ {guard.group(1)} ]]', "_", slug],
+            capture_output=True,
+        )
+        assert (proc.returncode == 0) is expected, f"codex-benchmark disagreed on {slug!r}"
 
 
 def test_provider_scoped_model_slug_is_accepted():
