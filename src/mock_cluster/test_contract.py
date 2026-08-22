@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import re
+import subprocess
+
 import pytest
 import yaml
 
 from .substrate import (
     BASE_COMPOSE,
+    MODEL,
+    REPO,
     DEVICE_AUTH_VOLUME,
     DEVICE_COMPOSE,
     OVERLAY_COMPOSE,
@@ -73,6 +78,43 @@ def test_device_overlay_is_the_only_login_egress_exception():
         "name": "${MOCK_CODEX_AUTH_VOLUME:-benchmarking-hpc-codex-device-auth}",
     }
     assert DEVICE_AUTH_VOLUME == "benchmarking-hpc-codex-device-auth"
+
+
+SLUG_CASES = [
+    ("stealth/ox-alpha", True),
+    ("meta-llama/Llama-3-70b", True),
+    ("gpt-5.6-terra", True),
+    ("a/b/c", True),
+    ("/leading", False),
+    ("trailing/", False),
+    ("double//separator", False),
+    ('quote"injection', False),
+    ("back\\slash", False),
+    ("new\nline", False),
+    ("", False),
+]
+
+
+def test_entrypoint_slug_guard_agrees_with_the_host_guard():
+    """The container repeats the host's slug check; the two must not drift.
+
+    A slug accepted host-side but rejected in the container surfaces only as
+    an opaque "login exited (1)" after the whole cluster has been built and
+    started. Extract the guard from the entrypoint and run it under bash.
+    """
+    script = (REPO / "mock-cluster" / "docker-entrypoint.sh").read_text()
+    body = re.search(
+        r"^assert_valid_model_slug\(\) \{.*?^\}", script, re.S | re.M
+    )
+    assert body, "assert_valid_model_slug not found in docker-entrypoint.sh"
+
+    for slug, expected in SLUG_CASES:
+        proc = subprocess.run(
+            ["bash", "-c", f'{body.group(0)}\nassert_valid_model_slug "$1"', "_", slug],
+            capture_output=True,
+        )
+        assert (proc.returncode == 0) is expected, f"entrypoint disagreed on {slug!r}"
+        assert bool(MODEL.fullmatch(slug)) is expected, f"host guard disagreed on {slug!r}"
 
 
 def test_provider_scoped_model_slug_is_accepted():
