@@ -24,7 +24,12 @@ BASE_COMPOSE = REPO / "mock-cluster" / "compose.yaml"
 OVERLAY_COMPOSE = PACKAGE / "compose.overlay.yaml"
 DEVICE_COMPOSE = PACKAGE / "compose.device-auth.yaml"
 PROJECT = re.compile(r"^[a-z0-9][a-z0-9_-]{0,50}$")
-MODEL = re.compile(r"^[A-Za-z0-9._-]+$")
+# The slug is interpolated into the Codex TOML config, so it must not carry a
+# quote, backslash or newline. Slashes are safe there and are required by
+# providers that namespace their models (OpenRouter's "stealth/ox-alpha",
+# Together's "meta-llama/Llama-3-70b"), so allow them between segments while
+# still rejecting a leading, trailing or doubled separator.
+MODEL = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 DEVICE_AUTH_VOLUME = "benchmarking-hpc-codex-device-auth"
 
 

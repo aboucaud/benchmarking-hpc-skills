@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from .substrate import (
@@ -72,6 +73,48 @@ def test_device_overlay_is_the_only_login_egress_exception():
         "name": "${MOCK_CODEX_AUTH_VOLUME:-benchmarking-hpc-codex-device-auth}",
     }
     assert DEVICE_AUTH_VOLUME == "benchmarking-hpc-codex-device-auth"
+
+
+def test_provider_scoped_model_slug_is_accepted():
+    """Providers that namespace their models must be usable as a subject.
+
+    OpenRouter and Together address models as "<provider>/<name>"; the slug
+    pattern previously admitted no slash, so the substrate refused them before
+    a container was ever started.
+    """
+    substrate = DockerSlurmSubstrate(
+        project="contract_slug",
+        auth_mode="gateway",
+        model="stealth/ox-alpha",
+        build=False,
+    )
+    try:
+        assert substrate.model == "stealth/ox-alpha"
+    finally:
+        substrate.close()
+
+
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "/leading",
+        "trailing/",
+        "double//separator",
+        'quote"injection',
+        "back\\slash",
+        "new\nline",
+        "",
+    ],
+)
+def test_unsafe_model_slugs_are_still_rejected(slug):
+    """The slug reaches a TOML string, so separators must not open it up."""
+    with pytest.raises(ValueError, match="invalid model slug"):
+        DockerSlurmSubstrate(
+            project="contract_reject",
+            auth_mode="gateway",
+            model=slug,
+            build=False,
+        )
 
 
 def test_substrate_uses_existing_base_plus_new_overlays():
