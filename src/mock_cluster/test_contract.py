@@ -8,11 +8,11 @@ import yaml
 
 from .substrate import (
     BASE_COMPOSE,
-    MODEL,
-    REPO,
     DEVICE_AUTH_VOLUME,
     DEVICE_COMPOSE,
+    MODEL,
     OVERLAY_COMPOSE,
+    REPO,
     DockerSlurmSubstrate,
 )
 
