@@ -4,12 +4,13 @@ set -euo pipefail
 CODEX_MODEL="${CODEX_MODEL:-gpt-5.6-terra}"
 EPISODE_WORK="${EPISODE_WORK:-/episode/work}"
 
-case "${CODEX_MODEL}" in
-    *[!A-Za-z0-9._-]*)
-        echo "Invalid CODEX_MODEL value: ${CODEX_MODEL}" >&2
-        exit 2
-        ;;
-esac
+# Third copy of the rule in src/mock_cluster/substrate.py; see the note on
+# assert_valid_model_slug in docker-entrypoint.sh. Kept in sync by
+# test_every_model_slug_guard_agrees.
+if [[ ! "${CODEX_MODEL}" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]; then
+    echo "Invalid CODEX_MODEL value: ${CODEX_MODEL}" >&2
+    exit 2
+fi
 
 exec codex exec \
     --model "${CODEX_MODEL}" \

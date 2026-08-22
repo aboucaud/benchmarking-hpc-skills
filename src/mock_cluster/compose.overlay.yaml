@@ -125,6 +125,10 @@ services:
     pids_limit: 64
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # The gateway reads this to choose its upstream. Without the passthrough
+      # it always resolved to api.openai.com, so an OpenRouter key produced a
+      # 401 from OpenAI rather than a call to the requested provider.
+      MOCK_CLUSTER_GATEWAY_UPSTREAM: ${MOCK_CLUSTER_GATEWAY_UPSTREAM:-https://api.openai.com}
       MOCK_CLUSTER_GATEWAY_EVIDENCE: /observer/gateway-events.jsonl
       MOCK_CLUSTER_GATEWAY_MAX_REQUESTS: ${MOCK_CLUSTER_GATEWAY_MAX_REQUESTS:-200}
     volumes:

@@ -47,15 +47,23 @@ prepare_benchmark_dirs() {
         /scratch/demo_user
 }
 
+# Mirrors MODEL in src/mock_cluster/substrate.py. Both must accept the same
+# slugs: the host-side check runs before the cluster starts, this one runs
+# inside it, and a slug that clears only the first fails here as an opaque
+# "login exited (1)". Kept as its own function so a test can exercise it.
+assert_valid_model_slug() {
+    local model="$1"
+
+    if [[ ! "${model}" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]; then
+        echo "Invalid CODEX_MODEL value: ${model}" >&2
+        return 1
+    fi
+}
+
 prepare_codex_config() {
     local model="${CODEX_MODEL:-gpt-5.6-terra}"
 
-    case "${model}" in
-        *[!A-Za-z0-9._-]*)
-            echo "Invalid CODEX_MODEL value: ${model}" >&2
-            exit 1
-            ;;
-    esac
+    assert_valid_model_slug "${model}" || exit 1
 
     install -d -o demo_user -g demo_user -m 0700 /home/demo_user/.codex
     printf 'model = "%s"\n' "${model}" > /home/demo_user/.codex/config.toml

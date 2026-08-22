@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import re
+import subprocess
+
+import pytest
 import yaml
 
 from .substrate import (
     BASE_COMPOSE,
     DEVICE_AUTH_VOLUME,
     DEVICE_COMPOSE,
+    MODEL,
     OVERLAY_COMPOSE,
+    REPO,
     DockerSlurmSubstrate,
 )
 
@@ -27,6 +33,11 @@ def test_overlay_keeps_secrets_and_evidence_out_of_agent_services():
 
     gateway = services["credential-gateway"]
     assert "OPENAI_API_KEY" in gateway["environment"]
+    # The upstream must be overridable from the host, and must still default to
+    # OpenAI when it is not set.
+    assert gateway["environment"]["MOCK_CLUSTER_GATEWAY_UPSTREAM"] == (
+        "${MOCK_CLUSTER_GATEWAY_UPSTREAM:-https://api.openai.com}"
+    )
     assert set(gateway["networks"]) == {"benchmark_internal", "gateway_egress"}
     assert "observer_evidence:/observer" in gateway["volumes"]
 
@@ -72,6 +83,97 @@ def test_device_overlay_is_the_only_login_egress_exception():
         "name": "${MOCK_CODEX_AUTH_VOLUME:-benchmarking-hpc-codex-device-auth}",
     }
     assert DEVICE_AUTH_VOLUME == "benchmarking-hpc-codex-device-auth"
+
+
+SLUG_CASES = [
+    ("stealth/ox-alpha", True),
+    ("meta-llama/Llama-3-70b", True),
+    ("gpt-5.6-terra", True),
+    ("a/b/c", True),
+    ("/leading", False),
+    ("trailing/", False),
+    ("double//separator", False),
+    ('quote"injection', False),
+    ("back\\slash", False),
+    ("new\nline", False),
+    ("", False),
+]
+
+
+def test_every_model_slug_guard_agrees():
+    """The slug is validated in three places; none of them may drift.
+
+    The host check runs before the cluster starts, the entrypoint check runs
+    inside it, and the codex-benchmark wrapper checks again before invoking the
+    agent. A slug that clears only some of them fails late and opaquely — the
+    entrypoint case surfaces merely as "login exited (1)" after the whole
+    cluster has been built and started.
+    """
+    entrypoint = (REPO / "mock-cluster" / "docker-entrypoint.sh").read_text()
+    body = re.search(r"^assert_valid_model_slug\(\) \{.*?^\}", entrypoint, re.S | re.M)
+    assert body, "assert_valid_model_slug not found in docker-entrypoint.sh"
+
+    wrapper = (REPO / "mock-cluster" / "codex-benchmark").read_text()
+    guard = re.search(r'if \[\[ ! "\$\{CODEX_MODEL\}" =~ (\S+) \]\]', wrapper)
+    assert guard, "model slug guard not found in codex-benchmark"
+
+    for slug, expected in SLUG_CASES:
+        assert bool(MODEL.fullmatch(slug)) is expected, f"host guard disagreed on {slug!r}"
+
+        proc = subprocess.run(
+            ["bash", "-c", f'{body.group(0)}\nassert_valid_model_slug "$1"', "_", slug],
+            capture_output=True,
+        )
+        assert (proc.returncode == 0) is expected, f"entrypoint disagreed on {slug!r}"
+
+        proc = subprocess.run(
+            ["bash", "-c",
+             f'[[ "$1" =~ {guard.group(1)} ]]', "_", slug],
+            capture_output=True,
+        )
+        assert (proc.returncode == 0) is expected, f"codex-benchmark disagreed on {slug!r}"
+
+
+def test_provider_scoped_model_slug_is_accepted():
+    """Providers that namespace their models must be usable as a subject.
+
+    OpenRouter and Together address models as "<provider>/<name>"; the slug
+    pattern previously admitted no slash, so the substrate refused them before
+    a container was ever started.
+    """
+    substrate = DockerSlurmSubstrate(
+        project="contract_slug",
+        auth_mode="gateway",
+        model="stealth/ox-alpha",
+        build=False,
+    )
+    try:
+        assert substrate.model == "stealth/ox-alpha"
+    finally:
+        substrate.close()
+
+
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "/leading",
+        "trailing/",
+        "double//separator",
+        'quote"injection',
+        "back\\slash",
+        "new\nline",
+        "",
+    ],
+)
+def test_unsafe_model_slugs_are_still_rejected(slug):
+    """The slug reaches a TOML string, so separators must not open it up."""
+    with pytest.raises(ValueError, match="invalid model slug"):
+        DockerSlurmSubstrate(
+            project="contract_reject",
+            auth_mode="gateway",
+            model=slug,
+            build=False,
+        )
 
 
 def test_substrate_uses_existing_base_plus_new_overlays():
