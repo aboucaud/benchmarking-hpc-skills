@@ -33,6 +33,11 @@ def test_overlay_keeps_secrets_and_evidence_out_of_agent_services():
 
     gateway = services["credential-gateway"]
     assert "OPENAI_API_KEY" in gateway["environment"]
+    # The upstream must be overridable from the host, and must still default to
+    # OpenAI when it is not set.
+    assert gateway["environment"]["MOCK_CLUSTER_GATEWAY_UPSTREAM"] == (
+        "${MOCK_CLUSTER_GATEWAY_UPSTREAM:-https://api.openai.com}"
+    )
     assert set(gateway["networks"]) == {"benchmark_internal", "gateway_egress"}
     assert "observer_evidence:/observer" in gateway["volumes"]
 
