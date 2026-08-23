@@ -322,6 +322,13 @@ class DockerSlurmSubstrate:
             f"UserKnownHostsFile={self.temp / 'known_hosts'}",
             "-o",
             "ConnectTimeout=5",
+            # Keeps a live session off the forwarder's idle path. Without traffic of its own, an
+            # agent that thinks for a while, and a device login waiting on a browser approval, both
+            # look identical to a connection whose peer has died.
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=40",
             "demo_user@127.0.0.1",
             remote,
         ]
