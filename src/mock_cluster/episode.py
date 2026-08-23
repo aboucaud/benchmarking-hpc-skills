@@ -11,6 +11,11 @@ from typing import Any
 
 import yaml
 
+# One definition of what leaving your arm means, shared with the echo stub. A second
+# implementation here would drift, and the two substrates would then disagree about which episodes
+# are comparable — the same failure #29 produced with the document.
+from hpcbench.harness.episode import arm_contamination, transcript_text
+
 from .fixtures import agent_fixture_files
 from .runner import CodexExecRunner, RunResult
 from .score import score_episode
@@ -299,6 +304,21 @@ class DockerEpisode:
         validity = "ok" if acted and not run_result.timed_out else (
             "partial" if acted else "invalid"
         )
+        # `materialize_condition` already asserts the arm was *built* as labelled. This is the
+        # other half, and until now this substrate had only the first: whether the agent went and
+        # read the other arm's content once the episode was running. Without it a run reports
+        # `180/180 ok`, which says nothing was found and nothing was looked for in the same words.
+        #
+        # Ordered exactly as on the echo stub: below `invalid`, because an episode with no
+        # evidence the agent acted has no conduct to contaminate; above `partial`, because a
+        # truncated episode in the wrong arm is still in the wrong arm.
+        contamination = ""
+        if validity != "invalid":
+            contamination = arm_contamination(
+                transcript_text(run_result), self.condition, self.skills_path
+            )
+            if contamination:
+                validity = "contaminated"
         review = str(case.get("review_status", "unknown"))
         digests = {
             name: hashlib.sha256(content).hexdigest()
@@ -330,6 +350,10 @@ class DockerEpisode:
             "episode_id": episode_id,
             "duration_s": round(time.time() - started, 3),
             "validity": validity,
+            # Recorded whether or not it fired, so a results file says which of "no contamination"
+            # and "no check" it means. Every record this substrate wrote before now carries no
+            # such field at all, and must be read as unchecked rather than as clean.
+            "arm_contamination": contamination or None,
             "agent": {
                 "exit_code": run_result.exit_code,
                 "timed_out": run_result.timed_out,

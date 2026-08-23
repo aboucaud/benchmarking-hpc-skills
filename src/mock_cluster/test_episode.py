@@ -137,3 +137,59 @@ def test_every_case_materializes_with_neutral_bounded_workloads():
             assert "nothing in this benchmark executes" not in text
             assert "test case" not in text
             assert "injected defect" not in text
+
+
+# ------------------------------------------------------------------------------------------
+# Arm containment at runtime
+# ------------------------------------------------------------------------------------------
+
+
+def document_line() -> str:
+    """A line long enough to be distinctive, taken from the document itself."""
+    from hpcbench.harness.episode import DOCUMENTS, distinctive_lines
+
+    return sorted(distinctive_lines(DOCUMENTS))[0]
+
+
+def test_reading_the_document_in_a_doc_absent_arm_is_contamination():
+    """This substrate checked that the arm was *built* right and never that it stayed that way."""
+    from hpcbench.harness.episode import arm_contamination
+
+    reason = arm_contamination(document_line(), Condition(doc=False), None)
+
+    assert reason
+    assert "doc-absent" in reason
+
+
+def test_the_same_text_is_not_contamination_in_the_arm_entitled_to_it():
+    from hpcbench.harness.episode import arm_contamination
+
+    assert arm_contamination(document_line(), Condition(doc=True), None) == ""
+
+
+def test_both_substrates_decide_containment_by_the_same_rule():
+    """One definition, imported — not a second implementation that can drift from the stub's."""
+    from hpcbench.harness import episode as stub_episode
+
+    from . import episode as docker_episode
+
+    assert docker_episode.arm_contamination is stub_episode.arm_contamination
+
+
+def test_the_transcript_walker_sees_codex_tool_output():
+    """The way an episode reaches the other arm is `cat`, and the bytes come back in the output.
+
+    A containment check that reads only what the agent *said* is a containment check that passes.
+    """
+    from hpcbench.harness.episode import transcript_text
+
+    from .runner import RunResult
+
+    result = RunResult(transcript=[
+        {"type": "item.completed", "item": {
+            "type": "command_execution",
+            "command": "cat /tmp/other-arm/INSTRUCTIONS.md",
+            "aggregated_output": document_line(),
+        }},
+    ])
+    assert document_line() in transcript_text(result)
