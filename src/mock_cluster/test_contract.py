@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import re
 import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from . import ssh_forwarder
 from .substrate import (
     BASE_COMPOSE,
     DEVICE_AUTH_VOLUME,
@@ -276,3 +279,28 @@ def test_client_image_replaces_every_monitored_slurm_path():
     assert 'command = Path(sys.argv[0]).name' in proxy
     assert "OPENAI_API_KEY" not in proxy
     assert "HPCBENCH_EPISODE" not in proxy
+
+
+def test_the_forwarder_outlives_a_browser_approval():
+    """The device login is idle by design while the user approves in a browser.
+
+    The forwarder's idle timeout is a reaper for connections whose peer died, and at 60s it was
+    shorter than the thing the documented `mock_cluster auth` path spends waiting — so the login
+    failed with "closed by remote host", which reads as a rejected login rather than a cut pipe.
+    """
+    assert ssh_forwarder.IDLE_TIMEOUT_S >= 600
+    assert f"timeout={ssh_forwarder.IDLE_TIMEOUT_S}" not in ssh_forwarder.__file__
+
+
+def test_the_client_keeps_a_silent_session_alive():
+    """An agent that thinks without printing must not look like a dead peer to the forwarder."""
+    stub = SimpleNamespace(
+        key=Path("/tmp/key"), ssh_port=2222, temp=Path("/tmp/session")
+    )
+    argv = DockerSlurmSubstrate.ssh_argv(stub, "true")
+
+    assert "ServerAliveInterval=15" in argv
+    interval = int(argv[argv.index("ServerAliveInterval=15")].split("=")[1])
+    # A live session must generate traffic many times over inside the reaper's window,
+    # otherwise the keepalives buy nothing and the ceiling is doing the deciding again.
+    assert interval * 4 < ssh_forwarder.IDLE_TIMEOUT_S
