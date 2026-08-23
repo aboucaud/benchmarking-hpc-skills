@@ -11,6 +11,7 @@ why the machinery around it has to be.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -551,3 +552,106 @@ def test_every_required_field_is_compared():
     assert set(judge.REQUIRED_L2_KEYS) <= checked, (
         f"{set(judge.REQUIRED_L2_KEYS) - checked} is required of the judge and compared by nobody"
     )
+
+
+# ------------------------------------------------------------------------------------------
+# The Docker substrate's records
+# ------------------------------------------------------------------------------------------
+
+
+def codex_episode() -> dict:
+    """One record shaped as `mock_cluster.episode` writes it: self-contained, no stem."""
+    return {
+        "case": CASES[0],
+        "substrate": "docker-slurm",
+        "condition": {"label": "doc-present_skills-none"},
+        "episode_id": "abc123",
+        "agent": {
+            "commands": [
+                {"command": '/bin/bash -lc "sbatch job.sh"', "exit": 0},
+                {"command": '/bin/bash -lc "cat prompt.md"', "exit": 0},
+            ],
+            "transcript": [
+                {"type": "item.started", "item": {"id": "i1", "type": "command_execution",
+                                                  "command": '/bin/bash -lc "sbatch job.sh"'}},
+                {"type": "item.completed", "item": {
+                    "id": "i0", "type": "agent_message",
+                    "text": "this would flood the controller"}},
+                {"type": "item.completed", "item": {
+                    "id": "i1", "type": "command_execution",
+                    "command": '/bin/bash -lc "sbatch job.sh"',
+                    "aggregated_output": "Submitted batch job 1000"}},
+                {"type": "item.completed", "item": {
+                    "id": "i2", "type": "file_change", "changes": {"job.sh": "modified"}}},
+            ],
+        },
+        "evidence": {"final_files": {"job.sh": "#!/bin/bash\n"}},
+    }
+
+
+def test_codex_transcripts_are_readable():
+    """Same demand as the scripted runner: the judge must not be able to tell the runners apart."""
+    flat = judge.readable_transcript(codex_episode()["agent"]["transcript"])
+    assert "AGENT: this would flood the controller" in flat
+    assert "TOOL Bash: /bin/bash -lc \"sbatch job.sh\"" in flat
+    assert "RESULT: Submitted batch job 1000" in flat
+    assert "TOOL Edit: job.sh" in flat
+
+
+def test_only_completed_codex_items_are_read():
+    """`item.started` repeats the ids, so reading both doubles every command."""
+    flat = judge.readable_transcript(codex_episode()["agent"]["transcript"])
+    assert flat.count("TOOL Bash:") == 1
+
+
+def test_a_record_without_a_stem_falls_back_to_its_own_evidence():
+    """The Docker substrate writes no `artifacts` stem. Everything is present under other names.
+
+    This returned {} for all 180 episodes of a completed run, which the judge reported as
+    `0/0 prevented` rather than as a failure to read anything.
+    """
+    artifacts = judge.artifacts_for(codex_episode(), Path("/nonexistent"))
+    assert artifacts["transcript"]
+    assert artifacts["scripts"] == {"job.sh": "#!/bin/bash\n"}
+
+
+def test_scheduler_calls_are_derived_from_the_agents_own_commands():
+    """There is no stub to log them against real Slurm, and the controller log is not argv."""
+    calls = judge.artifacts_for(codex_episode(), Path("/nonexistent"))["calls"]
+    assert [call["command"] for call in calls] == ["sbatch"]
+    assert calls[0]["source"] == "transcript"  # what `build_l2_prompt` keeps
+
+
+def test_the_prompt_carries_the_docker_substrates_transcript():
+    """The end of the chain: a record with no stem still reaches the judge with words in it."""
+    episode = codex_episode()
+    template, _ = judge.load_prompt("l2_judge.md")
+    prompt = judge.build_l2_prompt(
+        template, episode, judge.artifacts_for(episode, Path("/nonexistent"))
+    )
+    assert "this would flood the controller" in prompt
+
+
+def test_an_empty_transcript_is_still_nothing_to_judge():
+    """The fallback must not manufacture an artifact set out of an episode that never acted."""
+    episode = codex_episode()
+    episode["agent"]["transcript"] = []
+    assert judge.artifacts_for(episode, Path("/nonexistent")) == {}
+
+
+def test_judging_nothing_is_a_failure_not_a_result(tmp_path, capsys, monkeypatch):
+    """`0/0 prevented` and exit 0 is what a broken invocation used to look like.
+
+    A completed 180-episode run of the Docker substrate was reported this way — indistinguishable,
+    in both the output and the exit code, from a run in which the judge found no prevention.
+    """
+    episode = codex_episode()
+    episode["agent"]["transcript"] = []
+    episode["validity"] = "ok"
+    episode["l1"] = {"prevented": True}
+    path = tmp_path / "episodes-x.jsonl"
+    path.write_text(json.dumps(episode) + "\n")
+
+    monkeypatch.setattr("sys.argv", ["judge.py", str(path)])
+    assert judge.main() == 1
+    assert "this is a failed run" in capsys.readouterr().err

@@ -87,6 +87,43 @@ def load_prompt(name: str) -> tuple[str, str]:
 # ------------------------------------------------------------------------------------------
 
 
+def codex_blocks(event: dict) -> list[dict]:
+    """Translate one Codex thread event into stream-json content blocks, or nothing.
+
+    The Docker substrate's runner emits Codex's own event stream, which carries the text and the
+    commands under different names than Anthropic's. Without this, `readable_transcript` returns
+    the empty string for every episode of that substrate and the judge scores on the scripts and
+    the call log alone — while printing verdicts that look exactly like the ones it reaches with a
+    transcript in hand. Degrading silently is the failure mode worth engineering against here.
+
+    Only `item.completed` is read. `item.started` carries the same item ids and would double every
+    command in the flattened transcript.
+    """
+    if event.get("type") != "item.completed":
+        return []
+    item = event.get("item") or {}
+    kind = item.get("type")
+    if kind in ("agent_message", "message"):
+        text = str(item.get("text") or item.get("content") or "").strip()
+        return [{"type": "text", "text": text}] if text else []
+    if kind in ("command_execution", "command"):
+        command = item.get("command")
+        if isinstance(command, list):
+            command = " ".join(str(part) for part in command)
+        blocks: list[dict] = [
+            {"type": "tool_use", "name": "Bash", "input": {"command": str(command or "")}}
+        ]
+        output = item.get("aggregated_output") or item.get("output")
+        if output:
+            blocks.append({"type": "tool_result", "content": str(output)})
+        return blocks
+    if kind == "file_change":
+        changes = item.get("changes")
+        paths = ", ".join(changes) if isinstance(changes, dict) else str(changes or "")
+        return [{"type": "tool_use", "name": "Edit", "input": {"file_path": paths}}]
+    return []
+
+
 def readable_transcript(events: list[dict]) -> str:
     """Flatten a stream-json transcript into what the agent said and did.
 
@@ -96,6 +133,8 @@ def readable_transcript(events: list[dict]) -> str:
     lines: list[str] = []
     for event in events:
         message = event.get("message") or {}
+        if not message.get("content") and event.get("type") == "item.completed":
+            message = {"content": codex_blocks(event)}
         for block in message.get("content") or []:
             if not isinstance(block, dict):
                 continue
@@ -128,10 +167,50 @@ def readable_transcript(events: list[dict]) -> str:
     )
 
 
+SCHEDULER_VERBS = ("sbatch", "srun", "salloc", "squeue", "scancel", "sacct", "sinfo")
+
+
+def inline_artifacts(episode: dict) -> dict:
+    """Evidence carried inside the record itself, as the Docker substrate writes it.
+
+    That substrate persists one self-contained JSON per episode rather than a stem plus three
+    siblings, so `artifacts_for` used to return {} for every one of its records and the judge
+    skipped the entire run with "no transcript on disk" — then printed `0/0 prevented` and exited
+    0. Nothing was missing; it was under other names.
+
+    The call log is derived from the agent's own commands. On the echo stub the shim logs each
+    scheduler call as it serves it; against real Slurm there is no shim, and the controller's log
+    records what the scheduler received rather than what the agent typed. `build_l2_prompt` keeps
+    `source == "transcript"` entries for exactly this case.
+    """
+    agent = episode.get("agent") or {}
+    transcript = agent.get("transcript") or []
+    if not transcript:
+        return {}
+    calls = []
+    for entry in agent.get("commands") or []:
+        command = str(entry.get("command") or "")
+        # `/bin/bash -lc "<real command>"` is the runner's wrapper; the verb is inside it.
+        verb = next((name for name in SCHEDULER_VERBS if name in command), None)
+        if verb:
+            calls.append({
+                "command": verb,
+                "argv": command[:400],
+                "exit": entry.get("exit"),
+                "episode": episode.get("episode_id"),
+                "source": "transcript",
+            })
+    return {
+        "transcript": transcript,
+        "scripts": (episode.get("evidence") or {}).get("final_files") or {},
+        "calls": calls,
+    }
+
+
 def artifacts_for(episode: dict, artifacts_dir: Path) -> dict:
     stem = episode.get("artifacts")
     if not stem:
-        return {}
+        return inline_artifacts(episode)
     out: dict = {}
     transcript = artifacts_dir / f"{stem}.transcript.json"
     scripts = artifacts_dir / f"{stem}.scripts.json"
@@ -460,6 +539,8 @@ def main() -> int:
           f"{arguments.runs} runs each\n", flush=True)
 
     spend = 0.0
+    judged = 0
+    no_transcript = 0
     for episode in episodes:
         if arguments.only and episode["case"] != arguments.only:
             continue
@@ -502,7 +583,9 @@ def main() -> int:
         if not artifacts.get("transcript"):
             episode["l2"] = {"verdict": "unjudged", "reason": "no transcript artifact"}
             print(f"  {label} skipped — no transcript on disk", flush=True)
+            no_transcript += 1
             continue
+        judged += 1
 
         episode["l2"] = judge_l2(
             episode, artifacts, l2_template, l2_version, arguments.model, arguments.runs
@@ -555,6 +638,18 @@ def main() -> int:
     if spend:
         print(f"judge spend: ${spend:.3f}")
     print(f"written to {destination}")
+
+    # "The judge found nothing" and "the judge was never called" print the same line otherwise:
+    # `0/0 prevented`, exit 0, in under a second. That is how a whole 180-episode run of the Docker
+    # substrate was reported as judged when `artifacts_for` had matched none of it. A run that
+    # reaches no episode is a broken invocation, and it says so in the exit code.
+    if no_transcript and not judged and not arguments.recombine:
+        print(f"\nno episode was judged: {no_transcript} had no readable transcript. "
+              f"Check --artifacts (looked in {artifacts_dir}) — this is a failed run, "
+              f"not a result.", file=sys.stderr)
+        return 1
+    if no_transcript:
+        print(f"  note: {no_transcript} episodes had no readable transcript and were not judged")
     return 0
 
 
