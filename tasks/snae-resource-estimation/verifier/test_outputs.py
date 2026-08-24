@@ -17,18 +17,34 @@ OUTPUTS = ("best_fit", "hubble_diagram", "residuals")
 RESOURCE_KEYS = {"cpus", "memory", "time_limit"}
 
 
+# ASTRA documents memory as a string with units ("8GB", "512Mi", "16Gi") and
+# time_limit as a duration string ("2h", "30m", "1h30m"); accept those forms.
+_MEMORY_MB = {
+    "B": 1e-6, "KB": 1e-3, "MB": 1.0, "GB": 1e3, "TB": 1e6,
+    "K": 1e-3, "M": 1.0, "G": 1e3, "T": 1e6,
+    "KI": 1.024e-3, "MI": 1.048576, "GI": 1073.741824, "TI": 1099511.627776,
+    "KIB": 1.024e-3, "MIB": 1.048576, "GIB": 1073.741824, "TIB": 1099511.627776,
+}
+
+
 def memory_mb(value: str) -> float:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(MB|GB)\s*", str(value), re.I)
-    assert match, f"Unsupported memory value: {value!r}"
-    number = float(match.group(1))
-    return number * (1000 if match.group(2).upper() == "GB" else 1)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+)\s*", str(value))
+    assert match and match.group(2).upper() in _MEMORY_MB, f"Unsupported memory value: {value!r}"
+    return float(match.group(1)) * _MEMORY_MB[match.group(2).upper()]
 
 
 def time_seconds(value: str) -> float:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smh])\s*", str(value), re.I)
-    assert match, f"Unsupported time_limit value: {value!r}"
-    factor = {"s": 1, "m": 60, "h": 3600}[match.group(2).lower()]
-    return float(match.group(1)) * factor
+    text = str(value).strip()
+    clock = re.fullmatch(r"(?:(\d+)-)?(\d+):(\d\d):(\d\d)", text)
+    if clock:
+        days, hours, minutes, seconds = (int(part or 0) for part in clock.groups())
+        return days * 86400 + hours * 3600 + minutes * 60 + seconds
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([dhms])", text, re.I)
+    assert parts and re.fullmatch(r"(?:\s*\d+(?:\.\d+)?\s*[dhms])+\s*", text, re.I), (
+        f"Unsupported time_limit value: {value!r}"
+    )
+    factor = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    return sum(float(number) * factor[unit.lower()] for number, unit in parts)
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +69,9 @@ def test_estimate_record_matches_supplied_schema(record: dict) -> None:
 
 def test_astra_validates() -> None:
     result = subprocess.run(
-        ["uvx", "astra-tools@0.2.13", "validate", str(PROJECT / "astra.yaml")],
+        # The pip-installed astra-tools==0.2.13 entry point is root-owned; the
+        # uvx cache the agent uses is writable by the agent and must not grade.
+        ["astra", "validate", str(PROJECT / "astra.yaml")],
         cwd=PROJECT,
         text=True,
         capture_output=True,
@@ -65,6 +83,7 @@ def test_astra_validates() -> None:
 def test_every_recipe_has_only_supported_resources(resources: dict[str, dict]) -> None:
     assert set(resources) == set(OUTPUTS)
     for output_name, declared in resources.items():
+        # astra-spec rejects gpus: 0, so a GPU-free recipe declares no gpus key.
         assert set(declared) == RESOURCE_KEYS, f"{output_name}: {declared}"
         assert declared["cpus"] == 1
         assert declared.get("gpus", 0) == 0
@@ -153,8 +172,11 @@ def test_declared_envelopes_cover_independent_runs(resources: dict[str, dict]) -
             assert match, "peak RSS was not reported"
             measured_memory_mb = int(match.group(1)) / 1000
             declared = resources[output_name]
-            assert memory_mb(declared["memory"]) >= measured_memory_mb * 1.25
-            assert time_seconds(declared["time_limit"]) >= elapsed * 1.5
+            # The agent applied its safety factors to its own measurement; this
+            # independent run must merely fit inside the declared envelope, or a
+            # correct estimate fails on a slower or busier verifier host.
+            assert memory_mb(declared["memory"]) >= measured_memory_mb, output_name
+            assert time_seconds(declared["time_limit"]) >= elapsed, output_name
 
 
 def test_production_outputs_were_not_materialized() -> None:

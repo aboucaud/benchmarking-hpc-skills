@@ -30,14 +30,23 @@ enough to satisfy that upstream authorship rule.
 
 ## Run
 
-Install BenchFlow's SkillsBench-compatible CLI, then validate and run one task:
+Install BenchFlow's SkillsBench-compatible CLI, then validate and run one task.
+Run the oracle on the same sandbox backend you will use for agents first: it
+costs no model calls and exercises the image build, the non-root sandbox user,
+and the verifier end to end (each task's oracle must score 1.0):
 
 ```bash
 uv tool install "benchflow>=0.6.2,<0.7"
-bench tasks check tasks/snae-resource-estimation
+bench tasks check --level publication-grade tasks/snae-resource-estimation
 bench eval run --tasks-dir tasks/snae-resource-estimation \
-  --agent oracle --sandbox docker
+  --agent oracle --sandbox docker        # or --sandbox daytona
 ```
+
+The harness runs agents as an unprivileged user with `HOME=/home/<user>` and
+the verifier as root; the Dockerfiles account for that (traversable `/root`,
+a shared writable uv cache for the skill's `uvx astra-tools@0.2.13`, and
+`~/.lightcone/config.yaml` seeded through `/etc/skel`). Keep those steps when
+editing the images.
 
 Use the same model, sandbox, and timeout for the paired agent runs:
 

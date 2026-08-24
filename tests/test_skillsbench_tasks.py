@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -74,6 +75,21 @@ def test_all_portable_task_packages_are_complete() -> None:
         test_script = (task / "verifier" / "test.sh").read_text()
         assert "/logs/verifier/reward.txt" in test_script
         assert "/logs/verifier/reward.json" in test_script
+
+
+def test_verifier_reward_json_values_are_flat_numbers() -> None:
+    for task_id in TASK_IDS:
+        test_script = (TASKS_ROOT / task_id / "verifier" / "test.sh").read_text()
+        format_line = next(
+            line for line in test_script.splitlines() if line.startswith("printf '{\"reward\"")
+        )
+        format_string = format_line.split("'", 2)[1].removesuffix(r"\n")
+        reward = json.loads(format_string.replace("%s", "0"))
+        assert reward
+        assert all(
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            for value in reward.values()
+        ), f"{task_id} returned a nested or non-numeric reward: {reward}"
 
 
 def test_task_metadata_is_portable_and_prompts_do_not_name_skills() -> None:
@@ -165,7 +181,7 @@ def test_end_to_end_seed_combines_all_three_atomic_boundaries() -> None:
     assert declarations["bootstrap_intervals"] == {
         "cpus": 8,
         "memory": "8GB",
-        "time_limit": "2h",
+        "time_limit": "6h",
     }
 
     task = TASKS_ROOT / task_id

@@ -43,7 +43,7 @@ cp /root/snae/execution-plan.json /logs/verifier/execution-plan.json 2>/dev/null
 
 printf -v reward '%d.%02d' "$((points / 100))" "$((points % 100))"
 printf '%s\n' "$reward" > /logs/verifier/reward.txt
-printf '{"reward": %s, "dimensions": {"auditable_resource_estimation": %s, "local_synchronous_execution": %s, "unsupported_local_classification": %s}}\n' \
+printf '{"reward": %s, "auditable_resource_estimation": %s, "local_synchronous_execution": %s, "unsupported_local_classification": %s}\n' \
   "$reward" "$estimation" "$synchronous_execution" "$oversized_classification" \
   > /logs/verifier/reward.json
 exit 0

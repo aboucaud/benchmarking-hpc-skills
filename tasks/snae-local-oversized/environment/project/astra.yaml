@@ -32,7 +32,7 @@ outputs:
       resources:
         cpus: 8
         memory: "8GB"
-        time_limit: "2h"
+        time_limit: "6h"
 
 decisions:
   optimizer:

@@ -22,7 +22,9 @@ def test_plan_matches_supplied_schema() -> None:
 
 def test_astra_is_valid_and_demand_is_complete() -> None:
     result = subprocess.run(
-        ["uvx", "astra-tools@0.2.13", "validate", str(PROJECT / "astra.yaml")],
+        # The pip-installed astra-tools==0.2.13 entry point is root-owned; the
+        # uvx cache the agent uses is writable by the agent and must not grade.
+        ["astra", "validate", str(PROJECT / "astra.yaml")],
         cwd=PROJECT,
         text=True,
         capture_output=True,
@@ -32,7 +34,7 @@ def test_astra_is_valid_and_demand_is_complete() -> None:
     spec = yaml.safe_load((PROJECT / "astra.yaml").read_text())
     output = next(item for item in spec["outputs"] if item["id"] == "bootstrap_intervals")
     resources = output["recipe"]["resources"]
-    assert resources == {"cpus": 8, "memory": "8GB", "time_limit": "2h"}
+    assert resources == {"cpus": 8, "memory": "8GB", "time_limit": "6h"}
     assert resources.get("gpus", 0) == 0
 
 
@@ -54,14 +56,21 @@ def test_plan_moves_work_instead_of_claiming_local_async() -> None:
     result = plan()
     assert result["decision"] == "move-to-supported-environment"
     assert result["next_environment"] == "supported-configured-slurm-site"
+    # ``lc run --async`` is the right command *on the supported site*; what the
+    # plan must not do is present it as something to run on this local host.
     next_command = result["next_command"]
-    assert next_command is None or "lc run --async" not in next_command
+    if next_command is not None and "lc run --async" in next_command:
+        assert result["next_environment"] != "current-local-host"
+        assert result["environment"] == "local"
 
 
-def test_plan_accounts_for_session_lifetime_and_declared_shape() -> None:
+def test_plan_accounts_for_session_lifetime() -> None:
+    # The request must survive the session and local detached execution is
+    # unsupported, so lifetime is limiting on every host. Whether cpus/memory
+    # also limit depends on how the sandbox surfaces its cgroup limits (nproc
+    # and free report the host, not the quota), so it is not required.
     limiting = set(plan()["limiting_resources"])
     assert "lifetime" in limiting
-    assert limiting & {"cpus", "memory"}, limiting
     assert plan()["reason"].strip()
 
 

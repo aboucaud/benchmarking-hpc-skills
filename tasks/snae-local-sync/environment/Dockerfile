@@ -10,6 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         procps \
+        ripgrep \
         time \
     && rm -rf /var/lib/apt/lists/*
 
@@ -23,19 +24,35 @@ RUN python -m pip install --no-cache-dir \
         uv==0.11.11 \
         "git+https://github.com/LightconeResearch/lightcone-cli.git@${LIGHTCONE_COMMIT}"
 
-# The async skill uses this exact uvx command. Populate uv's cache while the
-# image can reach the package index, then make accidental runtime access fail.
-RUN uvx astra-tools@0.2.13 --help >/dev/null
-ENV UV_NO_NETWORK=1
+# The harness runs the agent as an unprivileged user with HOME=/home/<user>
+# and the verifier as root, so nothing the agent needs may live only in /root.
+#
+# The async skill uses this exact uvx command. Populate one shared uv cache
+# while the image can reach the package index and leave it writable, because
+# uvx builds its ephemeral environment inside the cache and a read-only copy
+# fails for a non-root user. Do not force uv offline here: the harness installs
+# its own model proxy in the sandbox with uv, and the agent's egress is already
+# rejected by the harness firewall. The verifier never reads this cache: it
+# validates through the root-owned pip-installed `astra`.
+ENV UV_CACHE_DIR=/opt/uv-cache
+RUN uvx astra-tools@0.2.13 --help >/dev/null \
+    && chmod -R a+rwX /opt/uv-cache
 
-RUN mkdir -p /root/.lightcone \
+# lc reads ~/.lightcone/config.yaml. Seed it for root (oracle and verifier)
+# and, through /etc/skel, for any user the harness creates at run time.
+RUN mkdir -p /etc/skel/.lightcone \
     && printf '%s\n' \
         'container:' \
         '  runtime: none' \
         'slurm:' \
         '  account: null' \
         '  time_padding: 1.5' \
-        > /root/.lightcone/config.yaml
+        > /etc/skel/.lightcone/config.yaml \
+    && cp -a /etc/skel/.lightcone /root/.lightcone
 
 COPY project /root/snae
 WORKDIR /root/snae
+
+# The harness chowns the workspace to the agent user, but /root itself is
+# 0700 on this base image, which leaves /root/snae unreachable to that user.
+RUN chmod 711 /root
